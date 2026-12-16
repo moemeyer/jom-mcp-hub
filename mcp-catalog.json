@@ -439,7 +439,7 @@
         "service_name": "legal-workbench-api",
         "platform": "linux/amd64"
       },
-      "tool_count": 39,
+      "tool_count": 38,
       "tools": [
         { "name": "workbench_list_cases", "category": "cases", "description": "List accessible litigation matters." },
         { "name": "workbench_list_documents", "category": "documents", "description": "List case documents respecting ethical-wall permissions." },
