@@ -439,7 +439,7 @@
         "service_name": "legal-workbench-api",
         "platform": "linux/amd64"
       },
-      "tool_count": 39,
+      "tool_count": 41,
       "tools": [
         { "name": "workbench_list_cases", "category": "cases", "description": "List accessible litigation matters." },
         { "name": "workbench_list_documents", "category": "documents", "description": "List case documents respecting ethical-wall permissions." },
@@ -479,7 +479,9 @@
         { "name": "workbench_update_related_case_context", "category": "cases", "description": "Update cross-case shared context." },
         { "name": "workbench_ai_memory_import", "category": "orchestration", "description": "Import structured AI memory context into a matter." },
         { "name": "workbench_referral_status", "category": "compliance", "description": "Check agency/bar referral packet status." },
-        { "name": "workbench_ai_navigate", "category": "orchestration", "description": "JOM-LWP/1.0 Answer-First AI router mapping goals to exact MCP tools and REST endpoints." }
+        { "name": "workbench_ai_navigate", "category": "orchestration", "description": "JOM-LWP/1.0 Answer-First AI router mapping goals to exact MCP tools and REST endpoints." },
+        { "name": "workbench_scan_bad_redactions", "category": "security", "description": "Detect improper black-box PDF redactions (Free Law x-ray pattern)." },
+        { "name": "workbench_verify_statutes", "category": "citations", "description": "Verify Florida and Federal statutes/rules against canonical rule index." }
       ]
     }
   ],
