@@ -481,7 +481,7 @@
         { "name": "workbench_referral_status", "category": "compliance", "description": "Check agency/bar referral packet status." },
         { "name": "workbench_ai_navigate", "category": "orchestration", "description": "JOM-LWP/1.0 Answer-First AI router mapping goals to exact MCP tools and REST endpoints." },
         { "name": "workbench_scan_bad_redactions", "category": "security", "description": "Detect improper black-box PDF redactions (Free Law x-ray pattern)." },
-        { "name": "workbench_verify_statutes", "category": "citations", "description": "Verify Florida and Federal statutes/rules against canonical rule index." }
+        { "name": "workbench_verify_statutes", "category": "citations", "description": "Verify Florida and Federal statutes/rules against the expanded canonical rule index and live authoritative sources." }
       ]
     }
   ],
