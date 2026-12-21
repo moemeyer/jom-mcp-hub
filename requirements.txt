@@ -13,7 +13,7 @@ uvicorn[standard]>=0.27.0
 httpx>=0.28.1
 
 # GCP Secret Manager
-google-cloud-secret-manager>=2.16.0
+google-cloud-secret-manager>=2.34.0
 
 # AWS SDK for DynamoDB (optional auth code storage)
 boto3>=1.34.0
