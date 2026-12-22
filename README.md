@@ -73,6 +73,12 @@ Add to `.cursor/mcp.json` in your project root:
 
 ---
 
+## Gemini Team
+
+Agency OS MCP servers can be added in **Gemini Admin Console → Library → Add MCP server** using the confidential OAuth client in `oauth/oauth_provider.py`. Required Cloud Run env vars / Secret Manager values and the exact Admin Console fields are documented in [GEMINI_TEAM_MCP.md](GEMINI_TEAM_MCP.md).
+
+Existing `Authorization: Bearer <MCP_API_KEY>` connectors continue to work. OAuth discovery lives at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`.
+
 ## Discovery Endpoints
 
 | Endpoint | Format | Purpose |

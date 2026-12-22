@@ -142,7 +142,11 @@ SECRET_PATH: pestpro/integrations/norivo-agency
 SECRET_REGION: us-east-2
 MCP_SERVER_BASE_URL: https://norivo.agency-mcp.jom.services
 PORT: 8001
+OAUTH_CLIENT_ID: (from Secret Manager)
+OAUTH_CLIENT_SECRET: (from Secret Manager)
 ```
+
+Gemini Team also needs `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` injected from Secret Manager. See [GEMINI_TEAM_MCP.md](GEMINI_TEAM_MCP.md).
 
 ### EXLYAR
 ```yaml
@@ -152,6 +156,8 @@ SECRET_PATH: pestpro/integrations/exlyar-agency
 SECRET_REGION: us-east-2
 MCP_SERVER_BASE_URL: https://exlyar.agency-mcp.jom.services
 PORT: 8001
+OAUTH_CLIENT_ID: (from Secret Manager)
+OAUTH_CLIENT_SECRET: (from Secret Manager)
 ```
 
 ## Rollback Procedure
