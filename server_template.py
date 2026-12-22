@@ -12,8 +12,11 @@ The codebase is shared, but credentials and OAuth are isolated.
 ENVIRONMENT VARIABLES:
   AGENCY_ID           - Unique agency identifier (jom, norivo, exlyar)
   SECRET_PATH         - GCP Secret Manager path (e.g., pestpro/integrations/norivo-agency)
-  MCP_SERVER_BASE_URL - Public URL (e.g., https://norivo.agency-mcp.jom.services)
+  MCP_SERVER_BASE_URL - Public HTTPS URL (e.g., https://norivo.agency-mcp.jom.services)
   AGENCY_LABEL        - Display name (e.g., "NORIVO LLC")
+  MCP_API_KEY         - Optional direct MCP API key injection
+  OAUTH_CLIENT_ID     - Confidential OAuth client id for Gemini Team
+  OAUTH_CLIENT_SECRET - Confidential OAuth client secret for Gemini Team
 """
 
 import asyncio
@@ -27,14 +30,19 @@ from google.cloud import secretmanager
 from google.api_core.exceptions import GoogleAPIError
 from fastmcp import FastMCP
 from starlette.applications import Starlette
-from starlette.routing import Mount
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Mount, Route
 
 # Import the shared OAuth provider
 try:
+    from oauth.bearer_auth import BearerAuthMiddleware
     from oauth.oauth_provider import OAuthProvider
 except ImportError:
     # If oauth module not available, OAuth will be disabled
     OAuthProvider = None
+    BearerAuthMiddleware = None
 
 logging.basicConfig(level=logging.INFO)
 _LOG = logging.getLogger(__name__)
@@ -277,13 +285,24 @@ async def list_calendars(location_id: str | None = None) -> dict:
 # OAuth 2.0 PKCE Setup
 # ------------------------------------------------------------------
 
+async def health_check(_request: Request) -> JSONResponse:
+    """Public health endpoint used by Cloud Run and container probes."""
+    return JSONResponse({"status": "ok", "agency": AGENCY_LABEL})
+
+
 def build_app() -> Starlette:
-    """Build the Starlette app with MCP + OAuth routes."""
+    """Build the Starlette app with MCP, OAuth routes, Bearer auth, and lifespan."""
     mcp_app = mcp.http_app()
 
     if OAuthProvider is None:
         _LOG.warning("OAuth provider not available - running MCP-only mode")
-        return mcp_app
+        return Starlette(
+            routes=[
+                Route("/", health_check, methods=["GET"]),
+                Mount("/", app=mcp_app),
+            ],
+            lifespan=mcp_app.lifespan,
+        )
 
     oauth = OAuthProvider(
         secret_name=SECRET_PATH,
@@ -292,9 +311,23 @@ def build_app() -> Starlette:
         gcp_project=GCP_PROJECT,
     )
 
-    # Combine OAuth routes + MCP routes
+    middleware = []
+    if BearerAuthMiddleware is not None:
+        middleware.append(
+            Middleware(BearerAuthMiddleware, get_api_key=oauth._get_api_key)
+        )
+
+    # Parent Starlette must own the FastMCP lifespan. Mounted sub-apps do not
+    # run nested lifespans, which otherwise yields:
+    # RuntimeError: FastMCP's StreamableHTTPSessionManager task group was not initialized
     app = Starlette(
-        routes=oauth.routes() + [Mount("/", app=mcp_app)]
+        routes=[
+            Route("/", health_check, methods=["GET"]),
+            *oauth.routes(),
+            Mount("/", app=mcp_app),
+        ],
+        lifespan=mcp_app.lifespan,
+        middleware=middleware,
     )
 
     return app
