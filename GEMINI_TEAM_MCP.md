@@ -24,6 +24,7 @@ Inject these on Cloud Run from GCP Secret Manager. Do not hardcode values in sou
 | `MCP_SERVER_BASE_URL` | Cloud Run env | Public HTTPS origin, for example `https://meta-mcp-prod-<hash>.us-central1.run.app`. Discovery metadata advertises this origin. |
 | `OAUTH_ALLOWED_REDIRECT_ORIGINS` | Optional Cloud Run env | Extra redirect hosts. Gemini (`vertexaisearch.cloud.google.com`) and Claude.ai are allowed by default. |
 | `OAUTH_TOKEN_SIGNING_KEY` | Optional Secret Manager | HMAC key for signed authorization codes and refresh tokens. When unset, the signer is derived from `OAUTH_CLIENT_SECRET` and the MCP API key so tokens survive Cloud Run instance replacement. |
+| `OAUTH_DYNAMODB_TABLE` | Cloud Run env | DynamoDB table (partition key `code`, type S) used as the shared single-use store for authorization codes. **Required for the confidential Gemini client**: signed codes verify on any Cloud Run instance, so without shared single-use state a code could be replayed on another instance. Confidential code exchange fails closed when this is unset. Enable TTL on the `expires` attribute to purge claimed codes. |
 | `SECRET_PATH` | Cloud Run env | Existing GCP secret path used to load the MCP API key when `MCP_API_KEY` is not injected directly. |
 
 Example Secret Manager entries (names are illustrative):
