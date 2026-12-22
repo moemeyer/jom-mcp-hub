@@ -23,6 +23,7 @@ Inject these on Cloud Run from GCP Secret Manager. Do not hardcode values in sou
 | `OAUTH_CLIENT_SECRET` | Secret Manager | Confidential OAuth client secret entered in Gemini Admin Console. |
 | `MCP_SERVER_BASE_URL` | Cloud Run env | Public HTTPS origin, for example `https://meta-mcp-prod-<hash>.us-central1.run.app`. Discovery metadata advertises this origin. |
 | `OAUTH_ALLOWED_REDIRECT_ORIGINS` | Optional Cloud Run env | Extra redirect hosts. Gemini (`vertexaisearch.cloud.google.com`) and Claude.ai are allowed by default. |
+| `OAUTH_TOKEN_SIGNING_KEY` | Optional Secret Manager | HMAC key for signed authorization codes and refresh tokens. When unset, the signer is derived from `OAUTH_CLIENT_SECRET` and the MCP API key so tokens survive Cloud Run instance replacement. |
 | `SECRET_PATH` | Cloud Run env | Existing GCP secret path used to load the MCP API key when `MCP_API_KEY` is not injected directly. |
 
 Example Secret Manager entries (names are illustrative):

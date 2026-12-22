@@ -7,6 +7,8 @@ authorization-code endpoints publicly reachable.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import os
 import secrets
@@ -28,12 +30,9 @@ _PUBLIC_PREFIXES: tuple[str, ...] = ("/.well-known/",)
 
 
 def _const_eq(left: str, right: str) -> bool:
-    left_b = left.encode("utf-8")
-    right_b = right.encode("utf-8")
-    if len(left_b) != len(right_b):
-        secrets.compare_digest(left_b, left_b)
-        return False
-    return secrets.compare_digest(left_b, right_b)
+    left_d = hmac.new(b"jom-mcp-const-eq", left.encode("utf-8"), hashlib.sha256).digest()
+    right_d = hmac.new(b"jom-mcp-const-eq", right.encode("utf-8"), hashlib.sha256).digest()
+    return secrets.compare_digest(left_d, right_d)
 
 
 def is_public_path(path: str) -> bool:

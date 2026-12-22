@@ -265,6 +265,56 @@ def test_refresh_token_issuance_and_refresh_grant(client: TestClient) -> None:
     assert rejected.status_code == 401
 
 
+def test_refresh_token_survives_new_app_instance() -> None:
+    with TestClient(build_app()) as first:
+        code = _authorize_gemini(first)
+        token = first.post(
+            "/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": GEMINI_REDIRECT_URI,
+                "client_id": TEST_CLIENT_ID,
+                "client_secret": TEST_CLIENT_SECRET,
+            },
+        )
+        assert token.status_code == 200, token.text
+        refresh_token = token.json()["refresh_token"]
+
+    with TestClient(build_app()) as second:
+        refreshed = second.post(
+            "/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": TEST_CLIENT_ID,
+                "client_secret": TEST_CLIENT_SECRET,
+            },
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["access_token"] == TEST_API_KEY
+
+
+def test_authorization_code_exchange_survives_new_app_instance() -> None:
+    with TestClient(build_app()) as first:
+        code = _authorize_gemini(first)
+
+    with TestClient(build_app()) as second:
+        token = second.post(
+            "/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": GEMINI_REDIRECT_URI,
+                "client_id": TEST_CLIENT_ID,
+                "client_secret": TEST_CLIENT_SECRET,
+            },
+        )
+        assert token.status_code == 200, token.text
+        assert token.json()["access_token"] == TEST_API_KEY
+        assert token.json()["refresh_token"]
+
+
 def test_pkce_public_client_flow_still_works(client: TestClient) -> None:
     verifier, challenge = _pkce_pair()
     redirect_uri = "https://claude.ai/api/mcp/auth_callback"

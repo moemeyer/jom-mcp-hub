@@ -35,8 +35,14 @@ ENVIRONMENT VARIABLES
       Comma-separated additional hostnames (or origin URLs) allowed as
       redirect_uri targets, beyond the built-in Claude.ai and Gemini hosts.
 
+  OAUTH_TOKEN_SIGNING_KEY
+      Optional HMAC key for signed authorization codes and refresh tokens.
+      When unset, the signer is derived from OAUTH_CLIENT_SECRET and the MCP
+      API key so tokens remain valid across Cloud Run instance replacement.
+
   OAUTH_DYNAMODB_TABLE
-      Optional DynamoDB table for distributed auth-code / refresh-token storage.
+      Optional DynamoDB table retained for compatibility. Signed tokens are
+      the default multi-instance store.
 """
 
 from __future__ import annotations
@@ -44,6 +50,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import html as html_mod
 import json
 import logging
@@ -88,13 +95,19 @@ _REFRESH_TOKEN_TTL = 7776000  # 90 days
 
 
 def _const_eq(left: str, right: str) -> bool:
-    """Constant-time equality that also tolerates unequal lengths."""
-    left_b = left.encode("utf-8")
-    right_b = right.encode("utf-8")
-    if len(left_b) != len(right_b):
-        secrets.compare_digest(left_b, left_b)
-        return False
-    return secrets.compare_digest(left_b, right_b)
+    """Constant-time equality that does not leak length via an early return."""
+    left_d = hmac.new(b"jom-mcp-const-eq", left.encode("utf-8"), hashlib.sha256).digest()
+    right_d = hmac.new(b"jom-mcp-const-eq", right.encode("utf-8"), hashlib.sha256).digest()
+    return secrets.compare_digest(left_d, right_d)
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(data: str) -> bytes:
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode(data + padding)
 
 
 def _parse_allowed_origin_entry(entry: str) -> str:
@@ -301,6 +314,7 @@ class OAuthProvider:
 
         self._codes: dict[str, dict] = {}
         self._refresh_tokens: dict[str, dict] = {}
+        self._used_code_nonces: dict[str, float] = {}
         self._lock = asyncio.Lock()
 
         self._cached_key: Optional[str] = None
@@ -372,6 +386,52 @@ class OAuthProvider:
         self._refresh_tokens = {
             k: v for k, v in self._refresh_tokens.items() if v["expires"] > now
         }
+        self._used_code_nonces = {
+            k: exp for k, exp in self._used_code_nonces.items() if exp > now
+        }
+
+    async def _signing_key(self) -> bytes:
+        explicit = os.environ.get("OAUTH_TOKEN_SIGNING_KEY", "").strip()
+        if explicit:
+            return hashlib.sha256(explicit.encode("utf-8")).digest()
+        client_secret = os.environ.get("OAUTH_CLIENT_SECRET", "").strip()
+        api_key = os.environ.get("MCP_API_KEY", "").strip()
+        if not api_key:
+            api_key = await self._get_api_key()
+        material = f"{client_secret}:{api_key}".encode("utf-8")
+        return hashlib.sha256(material).digest()
+
+    async def _sign_token(self, payload: dict) -> str:
+        body = _b64url(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+        signature = hmac.new(await self._signing_key(), body.encode("ascii"), hashlib.sha256).digest()
+        return f"v1.{body}.{_b64url(signature)}"
+
+    async def _unsign_token(self, token: str, expected_typ: str) -> Optional[dict]:
+        parts = token.split(".")
+        if len(parts) != 3 or parts[0] != "v1":
+            return None
+        _, body, signature = parts
+        try:
+            presented = _b64url_decode(signature)
+            payload = json.loads(_b64url_decode(body).decode("utf-8"))
+        except Exception:
+            return None
+        expected = hmac.new(await self._signing_key(), body.encode("ascii"), hashlib.sha256).digest()
+        if not secrets.compare_digest(expected, presented):
+            return None
+        if not isinstance(payload, dict) or payload.get("typ") != expected_typ:
+            return None
+        if time.time() > float(payload.get("exp", 0)):
+            return None
+        return payload
+
+    async def _consume_code_nonce(self, nonce: str, expires: float) -> bool:
+        async with self._lock:
+            self._purge_expired()
+            if nonce in self._used_code_nonces:
+                return False
+            self._used_code_nonces[nonce] = expires
+            return True
 
     async def _store_code(self, code: str, record: dict) -> None:
         table_name = os.environ.get("OAUTH_DYNAMODB_TABLE", "")
@@ -573,18 +633,20 @@ class OAuthProvider:
         if not _const_eq(api_key, valid_key):
             return self._render_form(params=p, error="Invalid API key. Check your approval email and try again.")
 
-        code = secrets.token_urlsafe(32)
-        record = {
-            "code_challenge": p["code_challenge"],
-            "code_challenge_method": p["code_challenge_method"] if p["code_challenge"] else "",
-            "redirect_uri": p["redirect_uri"],
-            "api_key": valid_key,
-            "expires": time.time() + self.code_ttl,
-            "client_id": p["client_id"],
-            "scope": p["scope"],
-            "confidential": confidential,
-        }
-        await self._store_code(code, record)
+        expires = time.time() + self.code_ttl
+        code = await self._sign_token(
+            {
+                "typ": "code",
+                "exp": expires,
+                "nonce": secrets.token_urlsafe(16),
+                "code_challenge": p["code_challenge"],
+                "code_challenge_method": p["code_challenge_method"] if p["code_challenge"] else "",
+                "redirect_uri": p["redirect_uri"],
+                "client_id": p["client_id"],
+                "scope": p["scope"],
+                "confidential": confidential,
+            }
+        )
 
         qs_params: dict[str, str] = {"code": code}
         if p["state"]:
@@ -695,19 +757,14 @@ class OAuthProvider:
         return None
 
     async def _issue_tokens(self, *, api_key: str, client_id: str, confidential: bool, scope: str) -> JSONResponse:
-        refresh_token = secrets.token_urlsafe(48)
-        await self._store_refresh_token(
-            refresh_token,
+        refresh_token = await self._sign_token(
             {
-                "api_key": api_key,
-                "client_id": client_id,
-                "confidential": confidential,
-                "scope": scope,
-                "expires": time.time() + _REFRESH_TOKEN_TTL,
-                "redirect_uri": "",
-                "code_challenge": "",
-                "code_challenge_method": "",
-            },
+                "typ": "refresh",
+                "exp": time.time() + _REFRESH_TOKEN_TTL,
+                "cid": client_id,
+                "cnf": confidential,
+                "scp": scope,
+            }
         )
         payload = {
             "access_token": api_key,
@@ -733,16 +790,17 @@ class OAuthProvider:
                 status_code=400,
             )
 
-        record = await self._pop_code(code)
+        record = await self._unsign_token(code, "code")
         if not record:
             return JSONResponse(
                 {"error": "invalid_grant", "error_description": "Authorization code not found or expired"},
                 status_code=400,
             )
 
-        if time.time() > record["expires"]:
+        nonce = str(record.get("nonce") or "")
+        if not nonce or not await self._consume_code_nonce(nonce, float(record.get("exp", 0))):
             return JSONResponse(
-                {"error": "invalid_grant", "error_description": "Authorization code expired"},
+                {"error": "invalid_grant", "error_description": "Authorization code not found or expired"},
                 status_code=400,
             )
 
@@ -782,8 +840,14 @@ class OAuthProvider:
                 status_code=400,
             )
 
+        try:
+            api_key = await self._get_api_key()
+        except (GoogleAPIError, KeyError, json.JSONDecodeError):
+            _LOG.exception("Failed to retrieve MCP API key from Secrets Manager")
+            return JSONResponse({"error": "server_error"}, status_code=500)
+
         return await self._issue_tokens(
-            api_key=record["api_key"],
+            api_key=api_key,
             client_id=record.get("client_id", ""),
             confidential=bool(record.get("confidential")),
             scope=record.get("scope", ""),
@@ -797,8 +861,8 @@ class OAuthProvider:
                 status_code=400,
             )
 
-        record = await self._get_refresh_token(refresh_token)
-        if not record or time.time() > record["expires"]:
+        record = await self._unsign_token(refresh_token, "refresh")
+        if not record:
             return JSONResponse(
                 {"error": "invalid_grant", "error_description": "Refresh token not found or expired"},
                 status_code=400,
@@ -806,17 +870,23 @@ class OAuthProvider:
 
         auth_error = self._authenticate_token_client(
             data,
-            require_confidential=bool(record.get("confidential")),
-            expected_client_id=record.get("client_id", ""),
+            require_confidential=bool(record.get("cnf")),
+            expected_client_id=str(record.get("cid") or ""),
         )
         if auth_error is not None:
             return auth_error
 
+        try:
+            api_key = await self._get_api_key()
+        except (GoogleAPIError, KeyError, json.JSONDecodeError):
+            _LOG.exception("Failed to retrieve MCP API key from Secrets Manager")
+            return JSONResponse({"error": "server_error"}, status_code=500)
+
         return await self._issue_tokens(
-            api_key=record["api_key"],
-            client_id=record.get("client_id", ""),
-            confidential=bool(record.get("confidential")),
-            scope=data.get("scope") or record.get("scope", ""),
+            api_key=api_key,
+            client_id=str(record.get("cid") or ""),
+            confidential=bool(record.get("cnf")),
+            scope=data.get("scope") or str(record.get("scp") or ""),
         )
 
     async def handle_token(self, request: Request) -> JSONResponse:
