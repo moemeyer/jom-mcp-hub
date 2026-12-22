@@ -8,8 +8,10 @@ import secrets
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from botocore.exceptions import ClientError
 from starlette.testclient import TestClient
 
+import oauth.oauth_provider as oauth_provider
 from server_template import build_app
 from tests.conftest import (
     GEMINI_REDIRECT_URI,
@@ -33,6 +35,44 @@ MCP_HEADERS = {
     "Accept": "application/json, text/event-stream",
     "Content-Type": "application/json",
 }
+
+
+class _FakeDynamoClient:
+    """In-memory DynamoDB stand-in shared across app instances in a test."""
+
+    def __init__(self, store: dict) -> None:
+        self._store = store
+
+    def put_item(self, *, TableName: str, Item: dict, ConditionExpression: str = "") -> dict:
+        key = Item["code"]["S"]
+        if "attribute_not_exists" in ConditionExpression and key in self._store:
+            raise ClientError(
+                {"Error": {"Code": "ConditionalCheckFailedException"}},
+                "PutItem",
+            )
+        self._store[key] = Item
+        return {}
+
+    def get_item(self, *, TableName: str, Key: dict) -> dict:
+        item = self._store.get(Key["code"]["S"])
+        return {"Item": item} if item else {}
+
+    def delete_item(self, *, TableName: str, Key: dict, ReturnValues: str = "") -> dict:
+        item = self._store.pop(Key["code"]["S"], None)
+        return {"Attributes": item} if item else {}
+
+
+@pytest.fixture(autouse=True)
+def shared_code_store(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Confidential codes require a shared single-use store; fake DynamoDB."""
+    store: dict = {}
+    monkeypatch.setenv("OAUTH_DYNAMODB_TABLE", "test-oauth-codes")
+    monkeypatch.setattr(
+        oauth_provider.boto3,
+        "client",
+        lambda *args, **kwargs: _FakeDynamoClient(store),
+    )
+    return store
 
 
 @pytest.fixture
@@ -313,6 +353,87 @@ def test_authorization_code_exchange_survives_new_app_instance() -> None:
         assert token.status_code == 200, token.text
         assert token.json()["access_token"] == TEST_API_KEY
         assert token.json()["refresh_token"]
+
+
+def test_authorization_code_replay_on_new_instance_is_rejected() -> None:
+    with TestClient(build_app()) as first:
+        code = _authorize_gemini(first)
+        token = first.post(
+            "/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": GEMINI_REDIRECT_URI,
+                "client_id": TEST_CLIENT_ID,
+                "client_secret": TEST_CLIENT_SECRET,
+            },
+        )
+        assert token.status_code == 200, token.text
+
+    # A second instance shares no process memory with the first; only the
+    # shared single-use store can stop this replay.
+    with TestClient(build_app()) as second:
+        replay = second.post(
+            "/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": GEMINI_REDIRECT_URI,
+                "client_id": TEST_CLIENT_ID,
+                "client_secret": TEST_CLIENT_SECRET,
+            },
+        )
+        assert replay.status_code == 400, replay.text
+        assert replay.json()["error"] == "invalid_grant"
+        assert "access_token" not in replay.json()
+
+
+def test_confidential_code_fails_closed_without_shared_store(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OAUTH_DYNAMODB_TABLE", raising=False)
+    code = _authorize_gemini(client)
+    token = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": GEMINI_REDIRECT_URI,
+            "client_id": TEST_CLIENT_ID,
+            "client_secret": TEST_CLIENT_SECRET,
+        },
+    )
+    assert token.status_code == 400, token.text
+    assert token.json()["error"] == "invalid_grant"
+    assert "access_token" not in token.json()
+
+
+def test_failed_client_auth_does_not_burn_code(client: TestClient) -> None:
+    code = _authorize_gemini(client)
+    wrong = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": GEMINI_REDIRECT_URI,
+            "client_id": TEST_CLIENT_ID,
+            "client_secret": "definitely-wrong-secret",
+        },
+    )
+    assert wrong.status_code == 401
+
+    token = client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": GEMINI_REDIRECT_URI,
+            "client_id": TEST_CLIENT_ID,
+            "client_secret": TEST_CLIENT_SECRET,
+        },
+    )
+    assert token.status_code == 200, token.text
+    assert token.json()["access_token"] == TEST_API_KEY
 
 
 def test_pkce_public_client_flow_still_works(client: TestClient) -> None:

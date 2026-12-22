@@ -41,8 +41,12 @@ ENVIRONMENT VARIABLES
       API key so tokens remain valid across Cloud Run instance replacement.
 
   OAUTH_DYNAMODB_TABLE
-      Optional DynamoDB table retained for compatibility. Signed tokens are
-      the default multi-instance store.
+      DynamoDB table (partition key ``code``, type S) used as the shared
+      single-use store for authorization codes. Required for confidential
+      clients: without a shared store, a signed code could be replayed on
+      another Cloud Run instance, so confidential code exchange fails
+      closed when this is unset. Public PKCE clients fall back to
+      in-process single-use tracking.
 """
 
 from __future__ import annotations
@@ -63,6 +67,7 @@ from typing import Optional
 from urllib.parse import urlparse
 
 import boto3
+from botocore.exceptions import ClientError
 from google.api_core.exceptions import GoogleAPIError
 from google.cloud import secretmanager
 from starlette.requests import Request
@@ -425,13 +430,66 @@ class OAuthProvider:
             return None
         return payload
 
-    async def _consume_code_nonce(self, nonce: str, expires: float) -> bool:
+    async def _consume_code_nonce(
+        self, nonce: str, expires: float, *, confidential: bool
+    ) -> bool:
+        """Atomically mark an authorization code as used, exactly once.
+
+        Signed codes verify on any instance, so single-use state must be
+        shared across instances. When OAUTH_DYNAMODB_TABLE is configured, a
+        conditional write claims the nonce: only the first exchange wins,
+        on any instance. Without a shared store, confidential codes fail
+        closed (a replay would return the MCP API key); public PKCE codes
+        keep in-process tracking, where replay also needs the verifier.
+        """
+        table_name = os.environ.get("OAUTH_DYNAMODB_TABLE", "").strip()
+        if table_name:
+            return await self._dynamo_consume_nonce(table_name, nonce, expires)
+        if confidential:
+            _LOG.error(
+                "Refusing confidential authorization code exchange: "
+                "OAUTH_DYNAMODB_TABLE is not configured, so single-use "
+                "state cannot be shared across instances"
+            )
+            return False
         async with self._lock:
             self._purge_expired()
             if nonce in self._used_code_nonces:
                 return False
             self._used_code_nonces[nonce] = expires
             return True
+
+    async def _dynamo_consume_nonce(
+        self, table_name: str, nonce: str, expires: float
+    ) -> bool:
+        client = boto3.client("dynamodb", region_name=self.region)
+        item = {
+            "code": {"S": f"used-code:{_hash_token(nonce)}"},
+            "expires": {"N": str(int(expires))},
+        }
+
+        def _claim() -> bool:
+            try:
+                client.put_item(
+                    TableName=table_name,
+                    Item=item,
+                    ConditionExpression="attribute_not_exists(code)",
+                )
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == (
+                    "ConditionalCheckFailedException"
+                ):
+                    return False
+                raise
+            return True
+
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, _claim)
+        except Exception:
+            # Fail closed: if the shared store cannot confirm this is the
+            # first use, do not issue tokens.
+            _LOG.exception("Failed to claim authorization code in DynamoDB")
+            return False
 
     async def _store_code(self, code: str, record: dict) -> None:
         table_name = os.environ.get("OAUTH_DYNAMODB_TABLE", "")
@@ -798,7 +856,7 @@ class OAuthProvider:
             )
 
         nonce = str(record.get("nonce") or "")
-        if not nonce or not await self._consume_code_nonce(nonce, float(record.get("exp", 0))):
+        if not nonce:
             return JSONResponse(
                 {"error": "invalid_grant", "error_description": "Authorization code not found or expired"},
                 status_code=400,
@@ -845,6 +903,20 @@ class OAuthProvider:
         except (GoogleAPIError, KeyError, json.JSONDecodeError):
             _LOG.exception("Failed to retrieve MCP API key from Secrets Manager")
             return JSONResponse({"error": "server_error"}, status_code=500)
+
+        # Claim single-use last, after every validation above, so a failed
+        # client-auth or PKCE attempt does not burn a legitimate code. The
+        # claim itself is atomic in the shared store, so concurrent or
+        # cross-instance replays still lose.
+        if not await self._consume_code_nonce(
+            nonce,
+            float(record.get("exp", 0)),
+            confidential=bool(record.get("confidential")),
+        ):
+            return JSONResponse(
+                {"error": "invalid_grant", "error_description": "Authorization code not found or expired"},
+                status_code=400,
+            )
 
         return await self._issue_tokens(
             api_key=api_key,
