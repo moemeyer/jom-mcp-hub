@@ -11,7 +11,7 @@ uvicorn[standard]>=0.27.0
 python-multipart>=0.0.9
 
 # HTTP client for GHL API calls
-httpx>=0.28.1
+httpx>=0.29.0
 
 # GCP Secret Manager
 google-cloud-secret-manager>=2.34.0
