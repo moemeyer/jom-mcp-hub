@@ -1,7 +1,7 @@
 {
   "$schema": "https://mcp.jom.services/.well-known/mcp-catalog-schema.json",
   "version": "1.0.0",
-  "published": "2026-05-29",
+  "published": "2026-12-25",
   "publisher": {
     "name": "JOM Services / Pest Pro Rid All",
     "domain": "jom.services",
@@ -420,7 +420,7 @@
     {
       "id": "legal-workbench",
       "name": "Legal Workbench MCP",
-      "description": "Zero-PII Litigation War Room & Forensic Intelligence MCP. Case/document management, live CourtListener Citation Gate, 15-Gate Preflight, Top-20 DOCX/PDF builder, ELA/PDF/DOCX/audio/video forensics, RON compliance editions (ATTORNEY_EXHIBIT / TECHNICAL_FORENSIC), forensic accounting, medical chronology, and cross-case ethical-wall intelligence.",
+      "description": "Zero-PII Litigation War Room & Forensic Intelligence MCP. Case/document management, live CourtListener Citation Gate, canonical FL/GA/Federal statute verification, 15-Gate Preflight, Top-20 DOCX/PDF builder, ELA/PDF (with startxref and /Linearized revision validation)/bad-redaction x-ray/DOCX/audio/video forensics, RON compliance editions (ATTORNEY_EXHIBIT / TECHNICAL_FORENSIC), forensic accounting, medical chronology, and cross-case ethical-wall intelligence.",
       "category": "legal-forensics",
       "status": "production",
       "paywalled": true,
@@ -450,7 +450,7 @@
         { "name": "workbench_build_document", "category": "builder", "description": "Build a clean DOCX/PDF court filing from a canonical template." },
         { "name": "workbench_analyze_case", "category": "analysis", "description": "Run grounded AI case analysis under RULES #50 model fencing." },
         { "name": "workbench_run_ela", "category": "forensics", "description": "Run Error Level Analysis on image/PDF evidence." },
-        { "name": "workbench_carve_pdf_revisions", "category": "forensics", "description": "Carve incremental PDF %%EOF revisions and hidden updates." },
+        { "name": "workbench_carve_pdf_revisions", "category": "forensics", "description": "Carve incremental PDF %%EOF revisions with startxref and /Linearized validation, per-revision SHA-256 hashes, and text diffs." },
         { "name": "workbench_compare_pdf_visual", "category": "forensics", "description": "Compare PDF page renders pixel-by-pixel." },
         { "name": "workbench_analyze_docx_forensics", "category": "forensics", "description": "Inspect DOCX XML, revision IDs, and hidden metadata." },
         { "name": "workbench_compare_documents", "category": "forensics", "description": "Diff two documents structurally and textually." },

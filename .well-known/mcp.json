@@ -70,6 +70,17 @@
       "auth": ["bearer", "oauth2_pkce"],
       "oauth2_pkce": true,
       "authorization_server_note": "Discovered at <endpoint>/.well-known/oauth-authorization-server after access approval"
+    },
+    {
+      "id": "legal-workbench",
+      "name": "Legal Workbench MCP",
+      "transport": "streamable-http",
+      "status": "production",
+      "access_required": true,
+      "access_url": "https://mcp.jom.services/request-access.html",
+      "auth": ["bearer"],
+      "oauth2_pkce": false,
+      "authorization_server_note": "Requires case-scoped Personal Access Token (lw_pat_...) issued inside Legal Workbench at https://docket.jom.services"
     }
   ]
 }
