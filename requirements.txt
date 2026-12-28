@@ -7,7 +7,7 @@ mcp>=1.27.0
 
 # Web framework (streamable-http transport)
 starlette>=0.37.0
-uvicorn[standard]>=0.27.0
+uvicorn[standard]>=0.58.0
 python-multipart>=0.0.9
 
 # HTTP client for GHL API calls
